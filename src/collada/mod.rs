@@ -523,17 +523,10 @@ fn parse_array_element<'a>(node: xml::Node<'a, '_>) -> io::Result<ArrayElement<'
                 );
             }
 
-            let mut n = 0;
-            while content
-                .as_bytes()
-                .first()
-                .map_or(false, |&b| !xml::is_whitespace(b as char))
-            {
-                n += 1;
-            }
+            let n = content.find(xml::is_whitespace).unwrap_or(content.len());
             values.push(&content[..n]);
 
-            content = xml::trim_start(content.get(n..).unwrap_or_default());
+            content = xml::trim_start(&content[n..]);
         }
 
         Ok(ArrayElement {

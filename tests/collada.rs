@@ -582,3 +582,18 @@ fn exponential_instance_node() {
     let e = from_str(&triangle("1", &library_nodes(&nodes), node)).unwrap_err();
     assert!(e.to_string().contains("too many"), "{e}");
 }
+
+#[test]
+fn name_array() {
+    for (tag, count) in [("Name_array", 2), ("IDREF_array", 2)] {
+        let source = |count: u32| {
+            let array = format!(r#"<{tag} id="names-array" count="{count}">foo  bar</{tag}>"#);
+            triangle("1", "", &format!("<node>{TRI}</node>")).replace(
+                "<vertices",
+                &format!(r#"<source id="names">{array}</source><vertices"#),
+            )
+        };
+        assert_eq!(from_str(&source(count)).unwrap().meshes.len(), 1);
+        from_str(&source(count + 1)).unwrap_err();
+    }
+}
