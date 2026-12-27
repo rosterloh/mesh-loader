@@ -422,42 +422,25 @@ impl Iterator for VertexIndices<'_> {
             } => {
                 let offset = *offset as usize;
                 let stride = *stride as usize;
-                if let Some(r) = range {
-                    if let Some(k) = r.next() {
-                        let x = *index + offset;
-                        let y = *index + offset + stride * k as usize;
-                        let z = *index + offset + stride * (k as usize + 1);
-                        let value = [indices[x], indices[y], indices[z]];
-                        // NOTE: Do *not* increment index until range ends.
-                        return Some(value);
-                    }
-                    let vc = r.end + 1;
-                    *index += stride * vc as usize;
-                    *range = None;
-                }
-                let vc = *vcount.next()?;
-                match vc {
-                    3 => {
-                        let x = *index + offset;
-                        let y = *index + offset + stride;
-                        let z = *index + offset + stride * 2;
-                        let value = [indices[x], indices[y], indices[z]];
+                loop {
+                    if let Some(r) = range {
+                        if let Some(k) = r.next() {
+                            let x = *index + offset;
+                            let y = *index + offset + stride * k as usize;
+                            let z = *index + offset + stride * (k as usize + 1);
+                            // NOTE: Do *not* increment index until range ends.
+                            return Some([indices[x], indices[y], indices[z]]);
+                        }
+                        let vc = r.end + 1;
                         *index += stride * vc as usize;
-                        Some(value)
+                        *range = None;
                     }
-                    1..=2 => self.next(),
-                    0 => unreachable!(),
-                    _ => {
-                        let mut ri = 1..vc - 1;
-                        let k = ri.next().unwrap();
-                        let x = *index + offset;
-                        let y = *index + offset + stride * k as usize;
-                        let z = *index + offset + stride * (k as usize + 1);
-                        let value = [indices[x], indices[y], indices[z]];
-                        // Set range for next call.
-                        // NOTE: Do *not* increment index until range ends.
-                        *range = Some(ri);
-                        Some(value)
+                    let vc = *vcount.next()?;
+                    if vc < 3 {
+                        // Not a polygon, `vertex_indices_size` does not count it.
+                        *index += stride * vc as usize;
+                    } else {
+                        *range = Some(1..vc - 1);
                     }
                 }
             }
@@ -471,8 +454,7 @@ impl Iterator for VertexIndices<'_> {
                     indices3[*offset as usize],
                 ])
             }
-            IndicesInner::Skip => self.next(),
-            IndicesInner::None => unreachable!(),
+            IndicesInner::Skip | IndicesInner::None => None,
         }
     }
 

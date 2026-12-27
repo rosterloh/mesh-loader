@@ -645,3 +645,46 @@ fn huge_offset() {
         }
     }
 }
+
+#[test]
+fn degenerate_polygons() {
+    const N: usize = 100_000;
+    let primitives = format!(
+        r#"<polylist count="{}">{INPUT}<vcount>3 {}4 1 3</vcount>
+        <p>0 1 2 {}0 1 2 0 2 2 1 0</p></polylist>"#,
+        N + 4,
+        "2 ".repeat(N),
+        "1 1 ".repeat(N),
+    );
+    let scene = from_str(&triangle_with_primitives(&primitives)).unwrap();
+    let mesh = &scene.meshes[0];
+    assert_eq!(mesh.faces.len(), 4);
+    let [a, b, c] = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+    assert_eq!(mesh.vertices, [a, b, c, a, b, c, a, c, a, c, b, a]);
+}
+
+#[test]
+fn many_degenerate_polygons() {
+    const N: usize = 100_000;
+    let primitives = format!(
+        r#"<polylist count="{}">{INPUT}<vcount>{}{}</vcount><p>{}{}</p></polylist>"#,
+        N * 2,
+        "2 ".repeat(N),
+        "3 ".repeat(N),
+        "1 1 ".repeat(N),
+        "0 1 2 ".repeat(N),
+    );
+    let scene = from_str(&triangle_with_primitives(&primitives)).unwrap();
+    assert_eq!(scene.meshes[0].faces.len(), N);
+}
+
+#[test]
+fn primitives_without_indices() {
+    for primitives in [
+        format!(r#"<triangles count="1">{INPUT}</triangles>"#),
+        format!(r#"<polylist count="2">{INPUT}<vcount>4294967295 3</vcount></polylist>"#),
+    ] {
+        let scene = from_str(&triangle_with_primitives(&primitives)).unwrap();
+        assert_eq!(scene.meshes[0].faces.len(), 0);
+    }
+}

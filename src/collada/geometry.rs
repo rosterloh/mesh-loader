@@ -321,7 +321,7 @@ impl FromStr for PrimitiveType {
 
 fn parse_primitive<'a>(node: xml::Node<'a, '_>, ty: PrimitiveType) -> io::Result<Primitive<'a>> {
     debug_assert_eq!(node.tag_name().name().parse::<PrimitiveType>().unwrap(), ty);
-    let count: u32 = node.parse_required_attribute("count")?;
+    let mut count: u32 = node.parse_required_attribute("count")?;
     let mut vcount = vec![];
     let mut p = vec![];
     let mut stride = 0;
@@ -517,6 +517,11 @@ fn parse_primitive<'a>(node: xml::Node<'a, '_>, ty: PrimitiveType) -> io::Result
             node.tag_name().name(),
             node.node_location()
         );
+    }
+    // It is possible to not contain any indices.
+    if p.is_empty() {
+        count = 0;
+        vcount.clear();
     }
     // Attempt to respect the specified set.
     if !input_texcoord.is_empty() {
