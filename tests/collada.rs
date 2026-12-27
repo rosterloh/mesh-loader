@@ -711,3 +711,45 @@ fn many_primitives() {
     let scene = from_str(&doc).unwrap();
     assert_eq!(scene.meshes[0].faces.len(), PRIMITIVES);
 }
+
+/// Creates a document that places `instance` 2^15 times.
+fn many_instances(libraries: &str, instance: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut nodes = format!(r#"<node id="n0">{instance}</node>"#);
+    for i in 1..=15 {
+        let url = format!(r##"<instance_node url="#n{}"/>"##, i - 1);
+        write!(nodes, r#"<node id="n{i}">{url}{url}</node>"#).unwrap();
+    }
+    let libraries = format!("{libraries}{}", library_nodes(&nodes));
+    triangle(
+        "1",
+        &libraries,
+        r##"<node><instance_node url="#n15"/></node>"##,
+    )
+}
+
+#[test]
+fn many_instances_with_long_strings() {
+    let long = "x".repeat(1_000_000);
+
+    let doc =
+        many_instances("", &TRI.replace("tri", &long)).replace(r#""tri""#, &format!(r#""{long}""#));
+    let e = from_str(&doc).unwrap_err();
+    assert!(e.to_string().contains("too many"), "{e}");
+
+    let libraries = format!(
+        r##"<library_effects><effect id="effect"><profile_COMMON><technique><phong/></technique></profile_COMMON></effect></library_effects>
+        <library_materials><material id="m" name="{long}"><instance_effect url="#effect"/></material></library_materials>"##
+    );
+    let e = from_str(&many_instances(&libraries, &bind_material("m"))).unwrap_err();
+    assert!(e.to_string().contains("too long"), "{e}");
+}
+
+#[test]
+fn many_instances_with_many_primitives() {
+    let lines = r#"<lines material="x" count="0"/>"#.repeat(10_000);
+    let doc = many_instances("", TRI).replace("</mesh>", &format!("{lines}</mesh>"));
+    let e = from_str(&doc).unwrap_err();
+    assert!(e.to_string().contains("too many"), "{e}");
+}

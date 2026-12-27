@@ -3,10 +3,16 @@ use std::{mem, path::PathBuf};
 use super::*;
 use crate::ShadingModel;
 
-/// The maximum number of triangles created by using geometries more than once.
+/// The maximum number of triangles and primitives processed again by using
+/// geometries more than once.
 ///
 /// Without this limit, a small malicious file could exhaust memory.
 const MAX_COPIED_TRIANGLES: usize = 1 << 24;
+
+/// The maximum total length of the names and paths in the materials.
+///
+/// Materials are copied for each mesh, so this is limited for the same reason.
+const MAX_MATERIAL_STRINGS: usize = 1 << 26;
 
 /// The maximum number of elements visited by following `<instance_node>` elements.
 ///
@@ -51,12 +57,30 @@ pub(super) fn build(doc: &Document<'_>, dir: Option<&Path>) -> io::Result<common
             HashMap::new()
         };
 
+    let mut material_strings = 0;
+    let mut check_strings = |material: &common::Material| {
+        material_strings += strings_len(material);
+        if material_strings > MAX_MATERIAL_STRINGS {
+            bail!("too long names or paths in materials");
+        }
+        Ok(())
+    };
+    let mut material_map = HashMap::new();
+    for (&id, material) in &doc.library_materials.materials {
+        // TODO: warn if the effect is not found
+        if let Some(effect) = doc.get(&material.instance_effect.url) {
+            let material = build_material(doc, material.name, effect, dir);
+            check_strings(&material)?;
+            material_map.insert(id, material);
+        }
+    }
     // Only used for geometries that the scene does not use.
     for node in &library.nodes {
         for instance_geometry in &node.instance_geometry {
             for (symbol, instance_material) in &instance_geometry.materials {
-                if let Some(effect) = get_effect(doc, instance_material) {
-                    instance_material_map.insert(*symbol, effect);
+                // TODO: warn if the material is not found
+                if let Some(material) = material_map.get(instance_material.target.as_str()) {
+                    instance_material_map.insert(*symbol, material);
                 }
             }
         }
@@ -69,10 +93,16 @@ pub(super) fn build(doc: &Document<'_>, dir: Option<&Path>) -> io::Result<common
             .remove(geometry.id)
             .unwrap_or_else(|| vec![Instance::default()]);
         let copies = instances.len() - 1;
-        copied_triangles = copied_triangles.saturating_add(mesh.faces.len().saturating_mul(copies));
+        copied_triangles = copied_triangles.saturating_add(
+            (mesh.faces.len() + geometry.mesh.primitives.len()).saturating_mul(copies),
+        );
         if copied_triangles > MAX_COPIED_TRIANGLES {
             bail!("too many instances of geometry {:?}", geometry.id);
         }
+        let symbols: Vec<_> = (geometry.mesh.primitives.iter())
+            .filter_map(|m| m.material)
+            .map(|symbol| (symbol, instance_material_map.get(symbol).copied()))
+            .collect();
         for (i, instance) in instances.iter().enumerate() {
             let mut mesh = if i == copies {
                 mem::take(&mut mesh)
@@ -83,20 +113,17 @@ pub(super) fn build(doc: &Document<'_>, dir: Option<&Path>) -> io::Result<common
                 transform_mesh(&mut mesh, &instance.transform);
             }
             meshes.push(mesh);
-            let material = geometry
-                .mesh
-                .primitives
+            let material = symbols
                 .iter()
-                .filter_map(|m| m.material)
                 // TODO: multiple materials from geometry.mesh.primitives?
-                .find_map(|symbol| match instance.materials {
-                    Some(materials) => get_effect(doc, materials.get(symbol)?),
-                    None => instance_material_map.get(symbol).copied(),
-                });
-            materials.push(match material {
-                Some((name, effect)) => build_material(doc, name, effect, dir),
-                None => common::Material::default(),
-            });
+                .find_map(|&(symbol, default)| match instance.materials {
+                    Some(materials) => material_map.get(materials.get(symbol)?.target.as_str()),
+                    None => default,
+                })
+                .cloned()
+                .unwrap_or_default();
+            check_strings(&material)?;
+            materials.push(material);
         }
     }
 
@@ -104,8 +131,20 @@ pub(super) fn build(doc: &Document<'_>, dir: Option<&Path>) -> io::Result<common
 }
 
 /// Returns the number of elements [`find_instances`] visits from the node.
+///
+/// Long identifiers count as multiple elements since they are hashed and copied.
 fn num_elements(node: &Node<'_>) -> usize {
-    node.children.len() + node.instance_node.len() + node.instance_geometry.len()
+    let mut len = 0;
+    for url in &node.instance_node {
+        len += url.as_str().len();
+    }
+    for instance_geometry in &node.instance_geometry {
+        len += instance_geometry.url.as_str().len();
+        for (symbol, instance_material) in &instance_geometry.materials {
+            len += symbol.len() + instance_material.target.as_str().len();
+        }
+    }
+    node.children.len() + node.instance_node.len() + node.instance_geometry.len() + len / 256
 }
 
 /// Finds all uses of geometries in the given scene, in document order.
@@ -145,15 +184,22 @@ fn find_instances<'a, 'b>(
     Ok(instances)
 }
 
-/// Returns the name of the material and the effect.
-fn get_effect<'a, 'b>(
-    doc: &'b Document<'a>,
-    instance_material: &SemanticMappingTable<'a>,
-) -> Option<(Option<&'a str>, &'b Effect<'a>)> {
-    // TODO: warn if the material or the effect is not found
-    let material = doc.get(&instance_material.target)?;
-    let effect = doc.get(&material.instance_effect.url)?;
-    Some((material.name, effect))
+/// Returns the total length of the name and the paths in the material.
+fn strings_len(material: &common::Material) -> usize {
+    // All fields that `build_material` sets
+    let texture = &material.texture;
+    let paths = [
+        &texture.diffuse,
+        &texture.specular,
+        &texture.emissive,
+        &texture.normal,
+        &texture.opacity,
+        &texture.lightmap,
+        &texture.reflection,
+    ];
+    let paths_len =
+        |sum, path: &&Option<PathBuf>| sum + path.as_ref().map_or(0, |path| path.as_os_str().len());
+    paths.iter().fold(material.name.len(), paths_len)
 }
 
 fn build_mesh(doc: &Document<'_>, geometry: &Geometry<'_>) -> common::Mesh {
