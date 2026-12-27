@@ -1,6 +1,6 @@
 // A module that provides utilities for parsing and visiting XML nodes.
 
-use std::{borrow::Cow, fmt, io, iter, marker::PhantomData, str::FromStr};
+use std::{borrow::Cow, cmp, fmt, io, iter, marker::PhantomData, str::FromStr};
 
 pub(crate) use roxmltree::*;
 
@@ -35,6 +35,14 @@ pub(crate) fn comma_to_period(s: &str) -> Cow<'_, str> {
 
 // -----------------------------------------------------------------------------
 // Parsing array
+
+/// Returns the capacity to reserve for an array that should have `count` values.
+///
+/// `count` is not trusted since it may be much larger than what the text contains.
+pub(crate) fn array_capacity(text: &str, count: usize) -> usize {
+    // Each value needs at least one character and a separator.
+    cmp::min(count, text.len() / 2 + 1)
+}
 
 /// Parses integer array "<int> <int> <int>...".
 pub(crate) fn parse_int_array<T>(text: &str) -> ParseIntArray<'_, T>

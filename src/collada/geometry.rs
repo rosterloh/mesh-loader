@@ -335,7 +335,7 @@ fn parse_primitive<'a>(node: xml::Node<'a, '_>, ty: PrimitiveType) -> io::Result
         match node.tag_name().name() {
             "input" => {
                 let i = SharedInput::parse(node)?;
-                stride = cmp::max(stride, i.offset + 1);
+                stride = cmp::max(stride, i.offset.saturating_add(1));
                 match i.semantic {
                     InputSemantic::VERTEX => {
                         // ignore all position streams except 0 - there can be only one position
@@ -373,10 +373,11 @@ fn parse_primitive<'a>(node: xml::Node<'a, '_>, ty: PrimitiveType) -> io::Result
                     continue;
                 }
 
-                vcount.reserve(count as usize);
+                let content = node.trimmed_text();
+                vcount.reserve(xml::array_capacity(content, count as usize));
 
                 // TODO: use parse_int_array_exact?
-                let mut iter = xml::parse_int_array::<u32>(node.trimmed_text());
+                let mut iter = xml::parse_int_array::<u32>(content);
                 for _ in 0..count {
                     let value = iter.next().ok_or_else(|| {
                         format_err!(
@@ -412,27 +413,29 @@ fn parse_primitive<'a>(node: xml::Node<'a, '_>, ty: PrimitiveType) -> io::Result
                         return Err(error::multiple_elems(node));
                     }
 
-                    let mut expected_count = 0;
-                    match ty {
-                        PrimitiveType::Polylist => {
-                            for &i in &vcount {
-                                expected_count += i as usize;
-                            }
-                        }
-                        PrimitiveType::Lines => {
-                            expected_count = count as usize * 2;
-                        }
-                        PrimitiveType::Triangles => {
-                            expected_count = count as usize * 3;
-                        }
+                    let expected_count = match ty {
+                        PrimitiveType::Polylist => vcount
+                            .iter()
+                            .try_fold(0_usize, |sum, &i| sum.checked_add(i as usize)),
+                        PrimitiveType::Lines => (count as usize).checked_mul(2),
+                        PrimitiveType::Triangles => (count as usize).checked_mul(3),
                         _ => unreachable!(),
-                    }
+                    };
+                    let expected_len = expected_count
+                        .and_then(|count| count.checked_mul(stride as usize))
+                        .ok_or_else(|| {
+                            format_err!(
+                                "too large index count in <p> element ({})",
+                                node.node_location()
+                            )
+                        })?;
 
-                    p.reserve(expected_count * stride as usize);
+                    let content = node.trimmed_text();
+                    p.reserve(xml::array_capacity(content, expected_len));
 
                     // TODO: It seems some exporters put negative indices sometimes.
                     // TODO: use parse_int_array_exact?
-                    for value in xml::parse_int_array(node.trimmed_text()) {
+                    for value in xml::parse_int_array(content) {
                         p.push(value.map_err(|e| {
                             format_err!(
                                 "{e} in <{}> element ({})",
@@ -442,11 +445,11 @@ fn parse_primitive<'a>(node: xml::Node<'a, '_>, ty: PrimitiveType) -> io::Result
                         })?);
                     }
 
-                    if p.len() != expected_count * stride as usize {
+                    if p.len() != expected_len {
                         // TODO: It seems SketchUp 15.3.331 writes the wrong 'count' for 'lines'.
                         bail!(
                             "incorrect index count in <p> element, expected {} but found {} ({})",
-                            expected_count * stride as usize,
+                            expected_len,
                             p.len(),
                             node.node_location()
                         );
@@ -456,10 +459,6 @@ fn parse_primitive<'a>(node: xml::Node<'a, '_>, ty: PrimitiveType) -> io::Result
                     // One <p> element corresponds to one polygon.
                     // Therefore, we represent them in the same way as polylist.
                     // See the description of the `Primitive::vcount` field for more information.
-
-                    if vcount.capacity() == 0 {
-                        vcount.reserve(count as usize);
-                    }
 
                     let prev_len = p.len();
 
@@ -477,7 +476,7 @@ fn parse_primitive<'a>(node: xml::Node<'a, '_>, ty: PrimitiveType) -> io::Result
 
                     #[allow(clippy::cast_possible_truncation)]
                     let added = (p.len() - prev_len) as u32;
-                    if added % stride != 0 {
+                    if added.checked_rem(stride) != Some(0) {
                         bail!(
                             "incorrect index count in <p> element, expected multiple of {}, but found {} ({})",
                             stride,

@@ -512,8 +512,7 @@ fn parse_array_element<'a>(node: xml::Node<'a, '_>) -> io::Result<ArrayElement<'
     }
 
     if is_string_array {
-        // TODO: check large count
-        let mut values = Vec::with_capacity(count as usize);
+        let mut values = Vec::with_capacity(xml::array_capacity(content, count as usize));
         for _ in 0..count {
             if content.is_empty() {
                 bail!(
@@ -535,8 +534,7 @@ fn parse_array_element<'a>(node: xml::Node<'a, '_>) -> io::Result<ArrayElement<'
             data: ArrayData::String(values),
         })
     } else {
-        // TODO: check large count
-        let mut values = Vec::with_capacity(count as usize);
+        let mut values = Vec::with_capacity(xml::array_capacity(content, count as usize));
         let content = xml::comma_to_period(content);
         // TODO: include in parse_float_array_exact?
         let map_err = |e| {

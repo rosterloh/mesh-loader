@@ -595,5 +595,53 @@ fn name_array() {
         };
         assert_eq!(from_str(&source(count)).unwrap().meshes.len(), 1);
         from_str(&source(count + 1)).unwrap_err();
+        from_str(&source(u32::MAX)).unwrap_err();
+    }
+}
+
+/// Same as `triangle`, but with the given primitives.
+fn triangle_with_primitives(primitives: &str) -> String {
+    let doc = triangle("1", "", &format!("<node>{TRI}</node>"));
+    let start = doc.find("<triangles").unwrap();
+    let end = doc.find("</mesh>").unwrap();
+    format!("{}{primitives}{}", &doc[..start], &doc[end..])
+}
+
+const INPUT: &str = r##"<input semantic="VERTEX" source="#vertices" offset="0"/>"##;
+
+#[test]
+fn huge_count() {
+    let float_array = triangle("1", "", "").replace(
+        r#""positions-array" count="9""#,
+        r#""positions-array" count="4294967295""#,
+    );
+    from_str(&float_array).unwrap_err();
+    for primitives in [
+        format!(r#"<triangles count="4294967295">{INPUT}<p>0 1 2</p></triangles>"#),
+        format!(r#"<lines count="4294967295">{INPUT}<p>0 1</p></lines>"#),
+        format!(r#"<polylist count="4294967295">{INPUT}<vcount>3</vcount><p>0 1 2</p></polylist>"#),
+        format!(r#"<polylist count="1">{INPUT}<vcount>4294967295</vcount><p>0 1 2</p></polylist>"#),
+    ] {
+        from_str(&triangle_with_primitives(&primitives)).unwrap_err();
+    }
+    // The count of these elements is only a hint.
+    for tag in ["polygons", "trifans", "tristrips"] {
+        let primitives = format!(r#"<{tag} count="4294967295">{INPUT}<p>0 1 2</p></{tag}>"#);
+        let scene = from_str(&triangle_with_primitives(&primitives)).unwrap();
+        assert_eq!(scene.meshes[0].faces.len(), 1);
+    }
+}
+
+#[test]
+fn huge_offset() {
+    for offset in [u32::MAX, u32::MAX - 1, 1 << 30] {
+        for count in [1, u32::MAX] {
+            let primitives = format!(
+                r##"<triangles count="{count}">{INPUT}
+                <input semantic="NORMAL" source="#normals" offset="{offset}"/>
+                <p>0 1 2</p></triangles>"##
+            );
+            from_str(&triangle_with_primitives(&primitives)).unwrap_err();
+        }
     }
 }
