@@ -486,8 +486,8 @@ fn geometry_used_by_multiple_scenes() {
 
 #[test]
 fn too_many_copies() {
-    const TRIANGLES: usize = 10_000;
-    let nodes = format!("<node>{}</node>", TRI.repeat(10_000));
+    const TRIANGLES: usize = 1_000;
+    let nodes = format!("<node>{}</node>", TRI.repeat(1_100));
     let doc = triangle("1", "", &nodes)
         .replace(
             r#"material="mat" count="1""#,

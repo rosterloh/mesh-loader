@@ -7,7 +7,7 @@ use crate::ShadingModel;
 /// geometries more than once.
 ///
 /// Without this limit, a small malicious file could exhaust memory.
-const MAX_COPIED_TRIANGLES: usize = 1 << 24;
+const MAX_COPIED_TRIANGLES: usize = 1 << 20;
 
 /// The maximum total length of the names and paths in the materials.
 ///
