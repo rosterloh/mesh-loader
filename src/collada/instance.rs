@@ -165,10 +165,10 @@ fn build_mesh(doc: &Document<'_>, geometry: &Geometry<'_>) -> common::Mesh {
     for prim in (iter::Mesh { doc, xml: geometry }).primitives() {
         #[allow(clippy::cast_possible_truncation)]
         let prev_positions_len = mesh.vertices.len() as u32;
-        let p: Vec<_> = prim.positions().collect();
-        let n: Vec<_> = prim.normals().collect();
-        let t: Vec<_> = prim.texcoords(0).collect();
-        let c: Vec<_> = prim.colors().collect();
+        let p = prim.positions();
+        let n = prim.normals();
+        let t = prim.texcoords(0);
+        let c = prim.colors();
         let positions_indices = prim.vertex_indices();
         let mut normal_indices = prim.normal_indices();
         let mut texcoord_indices = prim.texcoord_indices(0);
@@ -177,20 +177,12 @@ fn build_mesh(doc: &Document<'_>, geometry: &Geometry<'_>) -> common::Mesh {
 
         for vertex_idx in positions_indices {
             for vertex_idx in vertex_idx {
-                mesh.vertices.push([
-                    p[vertex_idx as usize][0],
-                    p[vertex_idx as usize][1],
-                    p[vertex_idx as usize][2],
-                ]);
+                mesh.vertices.push(p.get(vertex_idx));
             }
             if !n.is_empty() {
                 if let Some(normal_idx) = normal_indices.next() {
                     for normal_idx in normal_idx {
-                        mesh.normals.push([
-                            n[normal_idx as usize][0],
-                            n[normal_idx as usize][1],
-                            n[normal_idx as usize][2],
-                        ]);
+                        mesh.normals.push(n.get(normal_idx));
                     }
                 } else {
                     panic!()
@@ -199,8 +191,7 @@ fn build_mesh(doc: &Document<'_>, geometry: &Geometry<'_>) -> common::Mesh {
             if !t.is_empty() {
                 if let Some(texcoord_idx) = texcoord_indices.next() {
                     for texcoord_idx in texcoord_idx {
-                        mesh.texcoords[0]
-                            .push([t[texcoord_idx as usize][0], t[texcoord_idx as usize][1]]);
+                        mesh.texcoords[0].push(t.get(texcoord_idx));
                     }
                 } else {
                     panic!()
@@ -209,12 +200,8 @@ fn build_mesh(doc: &Document<'_>, geometry: &Geometry<'_>) -> common::Mesh {
             if !c.is_empty() {
                 if let Some(rgb_idx) = color_indices.next() {
                     for rgb_idx in rgb_idx {
-                        mesh.colors[0].push([
-                            c[rgb_idx as usize][0],
-                            c[rgb_idx as usize][1],
-                            c[rgb_idx as usize][2],
-                            1.,
-                        ]);
+                        let [r, g, b] = c.get(rgb_idx);
+                        mesh.colors[0].push([r, g, b, 1.]);
                     }
                 } else {
                     panic!()

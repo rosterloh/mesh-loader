@@ -4,7 +4,7 @@ use std::{
     slice,
 };
 
-use crate::{collada as ast, Face, Vec2, Vec3};
+use crate::{collada as ast, Face};
 
 #[derive(Clone)]
 pub(super) struct Mesh<'a> {
@@ -54,7 +54,7 @@ impl<'a> Primitive<'a> {
     pub(super) fn positions(&self) -> Positions<'a> {
         let input = match &self.xml.input {
             Some(input) => input,
-            None => return Positions(None),
+            None => return Values::NONE,
         };
         if self.mesh.xml.mesh.vertices.id == input.vertex.source {
             let position = &self.mesh.xml.mesh.vertices.input.position;
@@ -64,10 +64,9 @@ impl<'a> Primitive<'a> {
             if acc.stride < 3 || acc.params.len() < 3 || acc.params.iter().any(|p| p.ty != "float")
             {
                 // TODO: error?
-                return Positions(None);
+                return Values::NONE;
             }
-            assert!((acc.count * acc.stride) as usize <= data.len());
-            Positions(Some((acc.count, data.chunks(acc.stride as usize))))
+            Values::new(acc, data)
         } else {
             // TODO: search other mesh's vertices
             todo!()
@@ -82,7 +81,7 @@ impl<'a> Primitive<'a> {
                     if self.mesh.xml.mesh.vertices.id == input.vertex.source {
                         match &self.mesh.xml.mesh.vertices.input.normal {
                             Some(normal) => &self.mesh.doc[&normal.source],
-                            None => return Positions(None),
+                            None => return Values::NONE,
                         }
                     } else {
                         // TODO: search other mesh's vertices
@@ -90,16 +89,15 @@ impl<'a> Primitive<'a> {
                     }
                 }
             },
-            None => return Positions(None),
+            None => return Values::NONE,
         };
         let data = self.mesh.doc[&acc.source].as_float().unwrap();
         // ["X", "Y", "Z"]
         if acc.stride < 3 || acc.params.len() < 3 || acc.params.iter().any(|p| p.ty != "float") {
             // TODO: error?
-            return Positions(None);
+            return Values::NONE;
         }
-        assert!((acc.count * acc.stride) as usize <= data.len());
-        Positions(Some((acc.count, data.chunks(acc.stride as usize))))
+        Values::new(acc, data)
     }
 
     pub(super) fn texcoords(&self, set: usize) -> Texcoords<'a> {
@@ -111,28 +109,25 @@ impl<'a> Primitive<'a> {
                     if self.mesh.xml.mesh.vertices.id == input.vertex.source {
                         match &self.mesh.xml.mesh.vertices.input.texcoord {
                             Some(texcoord) => &self.mesh.doc[&texcoord.source],
-                            None => return Texcoords(None),
+                            None => return Values::NONE,
                         }
                     } else {
                         // TODO: search other mesh's vertices
                         todo!()
                     }
                 } else {
-                    return Texcoords(None);
+                    return Values::NONE;
                 }
             }
-            None => return Texcoords(None),
+            None => return Values::NONE,
         };
         let data = self.mesh.doc[&acc.source].as_float().unwrap();
         // ["S", "T"] or ["S", "T", "P"]
         if acc.stride < 2 || acc.params.len() < 2 || acc.params.iter().any(|p| p.ty != "float") {
             // TODO: error?
-            return Texcoords(None);
+            return Values::NONE;
         }
-        assert!((acc.count * acc.stride) as usize <= data.len());
-        Texcoords(Some(TexcoordsInner {
-            iter: data.chunks(acc.stride as usize),
-        }))
+        Values::new(acc, data)
     }
 
     pub(super) fn colors(&self) -> Colors<'a> {
@@ -143,7 +138,7 @@ impl<'a> Primitive<'a> {
                     if self.mesh.xml.mesh.vertices.id == input.vertex.source {
                         match &self.mesh.xml.mesh.vertices.input.color {
                             Some(color) => &self.mesh.doc[&color.source],
-                            None => return Positions(None),
+                            None => return Values::NONE,
                         }
                     } else {
                         // TODO: search other mesh's vertices
@@ -151,16 +146,15 @@ impl<'a> Primitive<'a> {
                     }
                 }
             },
-            None => return Positions(None),
+            None => return Values::NONE,
         };
         let data = self.mesh.doc[&acc.source].as_float().unwrap();
         // ["R", "G", "B"] or ["R", "G", "B", "A"]
         if acc.stride < 3 || acc.params.len() < 3 || acc.params.iter().any(|p| p.ty != "float") {
             // TODO: error?
-            return Positions(None);
+            return Values::NONE;
         }
-        assert!((acc.count * acc.stride) as usize <= data.len());
-        Positions(Some((acc.count, data.chunks(acc.stride as usize))))
+        Values::new(acc, data)
     }
 
     fn vertex_indices_inner(&self, offset: u32) -> IndicesInner<'a> {
@@ -295,65 +289,44 @@ impl<'a> Primitive<'a> {
     }
 }
 
-pub(super) struct Positions<'a>(Option<(u32, slice::Chunks<'a, f32>)>);
+/// Values of a source.
+///
+/// These are accessed by index and not collected since a source can be shared
+/// by many primitives.
+pub(super) struct Values<'a, const N: usize> {
+    data: &'a [f32],
+    stride: usize,
+}
 
-impl Iterator for Positions<'_> {
-    type Item = Vec3;
+impl<'a, const N: usize> Values<'a, N> {
+    const NONE: Self = Self {
+        data: &[],
+        stride: N,
+    };
 
-    fn next(&mut self) -> Option<Self::Item> {
-        let (count, iter) = self.0.as_mut()?;
-        let v = iter.next().unwrap();
-        *count -= 1;
-        if *count == 0 {
-            self.0 = None;
+    fn new(acc: &ast::Accessor<'_>, data: &'a [f32]) -> Self {
+        assert!(u64::from(acc.count) * u64::from(acc.stride) <= data.len() as u64);
+        Self {
+            data,
+            stride: acc.stride as usize,
         }
-        Some([v[0], v[1], v[2]])
     }
 
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        match &self.0 {
-            Some((_, iter)) => iter.size_hint(),
-            None => (0, Some(0)),
-        }
+    pub(super) fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+
+    #[track_caller]
+    pub(super) fn get(&self, index: u32) -> [f32; N] {
+        let start = index as usize * self.stride;
+        self.data[start..start + N].try_into().unwrap()
     }
 }
 
-impl ExactSizeIterator for Positions<'_> {}
-impl FusedIterator for Positions<'_> {}
-
-pub(super) type Normals<'a> = Positions<'a>;
-pub(super) type Colors<'a> = Positions<'a>;
-
-pub(super) struct Texcoords<'a>(Option<TexcoordsInner<'a>>);
-
-struct TexcoordsInner<'a> {
-    iter: slice::Chunks<'a, f32>,
-}
-
-impl Iterator for Texcoords<'_> {
-    type Item = Vec2;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let inner = self.0.as_mut()?;
-        match inner.iter.next() {
-            Some(v) => Some([v[0], v[1]]),
-            None => {
-                self.0 = None;
-                None
-            }
-        }
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        match &self.0 {
-            Some(inner) => inner.iter.size_hint(),
-            None => (0, Some(0)),
-        }
-    }
-}
-
-impl ExactSizeIterator for Texcoords<'_> {}
-impl FusedIterator for Texcoords<'_> {}
+pub(super) type Positions<'a> = Values<'a, 3>;
+pub(super) type Normals<'a> = Values<'a, 3>;
+pub(super) type Texcoords<'a> = Values<'a, 2>;
+pub(super) type Colors<'a> = Values<'a, 3>;
 
 pub(super) struct VertexIndices<'a> {
     remaining: u32,

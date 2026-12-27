@@ -688,3 +688,26 @@ fn primitives_without_indices() {
         assert_eq!(scene.meshes[0].faces.len(), 0);
     }
 }
+
+#[test]
+fn many_primitives() {
+    const VERTICES: usize = 100_000;
+    const PRIMITIVES: usize = 10_000;
+    let primitive = format!(r#"<triangles count="1">{INPUT}<p>0 1 2</p></triangles>"#);
+    let doc = triangle_with_primitives(&primitive.repeat(PRIMITIVES))
+        .replace(
+            r#"count="9">"#,
+            &format!(
+                r#"count="{}">{}"#,
+                VERTICES * 3 + 9,
+                "0 ".repeat(VERTICES * 3)
+            ),
+        )
+        .replace(
+            r#"count="3" stride"#,
+            &format!(r#"count="{}" stride"#, VERTICES + 3),
+        );
+    // This takes a few minutes if vertices are copied for each primitive.
+    let scene = from_str(&doc).unwrap();
+    assert_eq!(scene.meshes[0].faces.len(), PRIMITIVES);
+}
